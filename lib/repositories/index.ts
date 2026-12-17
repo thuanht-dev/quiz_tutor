@@ -248,6 +248,34 @@ export async function deleteSubject(id: string) {
 // ---------------------------------------------------------------------------
 // Quizzes
 // ---------------------------------------------------------------------------
+function compareQuizOrder(
+  a: { sort_order?: number | null; created_at: string },
+  b: { sort_order?: number | null; created_at: string }
+) {
+  const orderDiff = (a.sort_order ?? 0) - (b.sort_order ?? 0);
+  if (orderDiff !== 0) return orderDiff;
+  return new Date(a.created_at).getTime() - new Date(b.created_at).getTime();
+}
+
+function wouldCreatePrerequisiteCycle(
+  quizId: string,
+  prerequisiteId: string,
+  allQuizzes: { id: string; prerequisite_quiz_id?: string | null }[]
+): boolean {
+  if (quizId === prerequisiteId) return true;
+  const map = new Map(
+    allQuizzes.map((q) => [q.id, q.prerequisite_quiz_id ?? null])
+  );
+  const visited = new Set<string>([quizId]);
+  let cursor: string | null = prerequisiteId;
+  while (cursor) {
+    if (visited.has(cursor)) return true;
+    visited.add(cursor);
+    cursor = map.get(cursor) ?? null;
+  }
+  return false;
+}
+
 export async function listQuizzes(filters?: {
   subject_id?: string;
   status?: string;
@@ -258,22 +286,47 @@ export async function listQuizzes(filters?: {
       .filter((q) => !filters?.subject_id || q.subject_id === filters.subject_id)
       .filter((q) => !filters?.status || q.status === filters.status)
       .map(enrichQuiz)
-      .sort(
-        (a, b) =>
-          new Date(b.created_at).getTime() - new Date(a.created_at).getTime()
-      );
+      .sort(compareQuizOrder);
   }
   const supabase = await createClient();
   let query = supabase
     .from("quizzes")
     .select("*, subject:subjects(*), quiz_questions(count)")
-    .order("created_at", { ascending: false });
+    .order("sort_order", { ascending: true })
+    .order("created_at", { ascending: true });
   if (filters?.subject_id) query = query.eq("subject_id", filters.subject_id);
   if (filters?.status) query = query.eq("status", filters.status);
   const { data, error } = await query;
   if (error) throw error;
-  return (data ?? []).map((row) => ({
+
+  const rows = data ?? [];
+  const prereqIds = [
+    ...new Set(
+      rows
+        .map((r) => r.prerequisite_quiz_id as string | null | undefined)
+        .filter((id): id is string => !!id)
+    ),
+  ];
+  let prereqMap = new Map<string, { id: string; title: string }>();
+  if (prereqIds.length > 0) {
+    const { data: prereqs } = await supabase
+      .from("quizzes")
+      .select("id, title")
+      .in("id", prereqIds);
+    prereqMap = new Map(
+      (prereqs ?? []).map((p) => [p.id as string, { id: p.id as string, title: p.title as string }])
+    );
+  }
+
+  return rows.map((row) => ({
     ...row,
+    show_score: row.show_score ?? true,
+    min_duration_seconds: row.min_duration_seconds ?? null,
+    prerequisite_quiz_id: row.prerequisite_quiz_id ?? null,
+    sort_order: row.sort_order ?? 0,
+    prerequisite_quiz: row.prerequisite_quiz_id
+      ? (prereqMap.get(row.prerequisite_quiz_id) ?? null)
+      : null,
     question_count: row.quiz_questions?.[0]?.count ?? 0,
   })) as Quiz[];
 }
@@ -290,22 +343,52 @@ export async function getQuiz(id: string): Promise<Quiz | null> {
     .eq("id", id)
     .maybeSingle();
   if (error) throw error;
-  return data as Quiz | null;
+  if (!data) return null;
+  let prerequisite_quiz: { id: string; title: string } | null = null;
+  if (data.prerequisite_quiz_id) {
+    const { data: prereq } = await supabase
+      .from("quizzes")
+      .select("id, title")
+      .eq("id", data.prerequisite_quiz_id)
+      .maybeSingle();
+    if (prereq) {
+      prerequisite_quiz = { id: prereq.id, title: prereq.title };
+    }
+  }
+  return {
+    ...data,
+    show_score: data.show_score ?? true,
+    min_duration_seconds: data.min_duration_seconds ?? null,
+    prerequisite_quiz_id: data.prerequisite_quiz_id ?? null,
+    sort_order: data.sort_order ?? 0,
+    prerequisite_quiz,
+  } as Quiz;
 }
 
 export async function createQuiz(values: QuizValues) {
+  const minDuration = values.min_duration_seconds ?? null;
+  const maxDuration = values.time_limit_seconds ?? null;
+  if (minDuration && maxDuration && minDuration > maxDuration) {
+    throw new Error("Thời gian tối thiểu không được lớn hơn thời gian làm bài");
+  }
+  const prerequisiteId = values.prerequisite_quiz_id?.trim() || null;
+
   if (USE_MOCK) {
     const quiz: Quiz = {
       id: uid(),
       subject_id: values.subject_id,
       title: values.title,
       description: values.description ?? null,
-      time_limit_seconds: values.time_limit_seconds ?? null,
-      pass_percent: values.pass_percent ?? 85,
+      time_limit_seconds: maxDuration,
+      min_duration_seconds: minDuration,
+      pass_percent: values.pass_percent ?? 70,
+      show_score: values.show_score ?? true,
       retry_wrong_after_fails: values.retry_wrong_after_fails ?? 3,
       auto_advance_on_answer: values.auto_advance_on_answer ?? false,
       show_explanation_on_answer: values.show_explanation_on_answer ?? false,
-      shuffle_on_retry: values.shuffle_on_retry ?? false,
+      shuffle_on_retry: values.shuffle_on_retry ?? true,
+      prerequisite_quiz_id: prerequisiteId,
+      sort_order: values.sort_order ?? 0,
       status: values.status,
       created_at: new Date().toISOString(),
     };
@@ -319,12 +402,16 @@ export async function createQuiz(values: QuizValues) {
       subject_id: values.subject_id,
       title: values.title,
       description: values.description ?? null,
-      time_limit_seconds: values.time_limit_seconds ?? null,
-      pass_percent: values.pass_percent ?? 85,
+      time_limit_seconds: maxDuration,
+      min_duration_seconds: minDuration,
+      pass_percent: values.pass_percent ?? 70,
+      show_score: values.show_score ?? true,
       retry_wrong_after_fails: values.retry_wrong_after_fails ?? 3,
       auto_advance_on_answer: values.auto_advance_on_answer ?? false,
       show_explanation_on_answer: values.show_explanation_on_answer ?? false,
-      shuffle_on_retry: values.shuffle_on_retry ?? false,
+      shuffle_on_retry: values.shuffle_on_retry ?? true,
+      prerequisite_quiz_id: prerequisiteId,
+      sort_order: values.sort_order ?? 0,
       status: values.status,
     })
     .select()
@@ -334,35 +421,74 @@ export async function createQuiz(values: QuizValues) {
 }
 
 export async function updateQuiz(id: string, values: QuizValues) {
+  const minDuration = values.min_duration_seconds ?? null;
+  const maxDuration = values.time_limit_seconds ?? null;
+  if (minDuration && maxDuration && minDuration > maxDuration) {
+    throw new Error("Thời gian tối thiểu không được lớn hơn thời gian làm bài");
+  }
+  const prerequisiteId = values.prerequisite_quiz_id?.trim() || null;
+
   if (USE_MOCK) {
     const idx = db.quizzes.findIndex((q) => q.id === id);
     if (idx < 0) throw new Error("Không tìm thấy quiz");
+    if (
+      prerequisiteId &&
+      wouldCreatePrerequisiteCycle(id, prerequisiteId, db.quizzes)
+    ) {
+      throw new Error(
+        "Không thể chọn đề tiên quyết này vì sẽ tạo vòng lặp giữa các đề"
+      );
+    }
     db.quizzes[idx] = {
       ...db.quizzes[idx],
       ...values,
       description: values.description ?? null,
-      time_limit_seconds: values.time_limit_seconds ?? null,
-      pass_percent: values.pass_percent ?? 85,
+      time_limit_seconds: maxDuration,
+      min_duration_seconds: minDuration,
+      pass_percent: values.pass_percent ?? 70,
+      show_score: values.show_score ?? true,
       retry_wrong_after_fails: values.retry_wrong_after_fails ?? 3,
       auto_advance_on_answer: values.auto_advance_on_answer ?? false,
       show_explanation_on_answer: values.show_explanation_on_answer ?? false,
-      shuffle_on_retry: values.shuffle_on_retry ?? false,
+      shuffle_on_retry: values.shuffle_on_retry ?? true,
+      prerequisite_quiz_id: prerequisiteId,
+      sort_order: values.sort_order ?? 0,
     };
     return enrichQuiz(db.quizzes[idx]);
   }
   const supabase = await createClient();
+  if (prerequisiteId) {
+    const { data: allLinks } = await supabase
+      .from("quizzes")
+      .select("id, prerequisite_quiz_id");
+    if (
+      wouldCreatePrerequisiteCycle(
+        id,
+        prerequisiteId,
+        (allLinks ?? []) as { id: string; prerequisite_quiz_id?: string | null }[]
+      )
+    ) {
+      throw new Error(
+        "Không thể chọn đề tiên quyết này vì sẽ tạo vòng lặp giữa các đề"
+      );
+    }
+  }
   const { data, error } = await supabase
     .from("quizzes")
     .update({
       subject_id: values.subject_id,
       title: values.title,
       description: values.description ?? null,
-      time_limit_seconds: values.time_limit_seconds ?? null,
-      pass_percent: values.pass_percent ?? 85,
+      time_limit_seconds: maxDuration,
+      min_duration_seconds: minDuration,
+      pass_percent: values.pass_percent ?? 70,
+      show_score: values.show_score ?? true,
       retry_wrong_after_fails: values.retry_wrong_after_fails ?? 3,
       auto_advance_on_answer: values.auto_advance_on_answer ?? false,
       show_explanation_on_answer: values.show_explanation_on_answer ?? false,
-      shuffle_on_retry: values.shuffle_on_retry ?? false,
+      shuffle_on_retry: values.shuffle_on_retry ?? true,
+      prerequisite_quiz_id: prerequisiteId,
+      sort_order: values.sort_order ?? 0,
       status: values.status,
     })
     .eq("id", id)
@@ -383,6 +509,9 @@ export async function deleteQuiz(id: string) {
     db.attempts = db.attempts.filter((a) => a.quiz_id !== id);
     db.quizQuestions = db.quizQuestions.filter((qq) => qq.quiz_id !== id);
     db.quizzes = db.quizzes.filter((q) => q.id !== id);
+    for (const q of db.quizzes) {
+      if (q.prerequisite_quiz_id === id) q.prerequisite_quiz_id = null;
+    }
     return;
   }
   const supabase = await createClient();
@@ -883,31 +1012,54 @@ export async function getAttempt(
 export async function listStudentHomeData(guestId: string) {
   if (USE_MOCK) {
     await delay();
-    const quizzes = db.quizzes
+    const published = db.quizzes
       .filter((q) => q.status === "published")
       .map(enrichQuiz)
-      .map((quiz) => {
-        const attempts = db.attempts.filter(
+      .sort(compareQuizOrder);
+
+    const publishedById = new Map(published.map((q) => [q.id, q]));
+    const passedQuizIds = new Set(
+      db.attempts
+        .filter(
           (a) =>
             a.guest_id === guestId &&
-            a.quiz_id === quiz.id &&
             a.status !== "in_progress" &&
-            !a.is_retry_wrong
-        );
-        const best = attempts.reduce<Attempt | null>((acc, cur) => {
-          if (!acc || cur.score > acc.score) return cur;
-          return acc;
-        }, null);
-        const card: StudentQuizCard = {
-          ...quiz,
-          best_score: best?.score ?? null,
-          best_max_score: best?.max_score ?? null,
-          attempt_count: attempts.length,
-          completed: attempts.length > 0,
-          best_passed: best?.passed ?? null,
-        };
-        return card;
-      });
+            !a.is_retry_wrong &&
+            a.passed === true
+        )
+        .map((a) => a.quiz_id)
+    );
+
+    const quizzes = published.map((quiz) => {
+      const attempts = db.attempts.filter(
+        (a) =>
+          a.guest_id === guestId &&
+          a.quiz_id === quiz.id &&
+          a.status !== "in_progress" &&
+          !a.is_retry_wrong
+      );
+      const best = attempts.reduce<Attempt | null>((acc, cur) => {
+        if (!acc || cur.score > acc.score) return cur;
+        return acc;
+      }, null);
+      const prereq = quiz.prerequisite_quiz_id
+        ? publishedById.get(quiz.prerequisite_quiz_id)
+        : undefined;
+      const has_passed = passedQuizIds.has(quiz.id);
+      const is_locked = Boolean(prereq && !passedQuizIds.has(prereq.id));
+      const card: StudentQuizCard = {
+        ...quiz,
+        best_score: best?.score ?? null,
+        best_max_score: best?.max_score ?? null,
+        attempt_count: attempts.length,
+        completed: attempts.length > 0,
+        best_passed: has_passed ? true : (best?.passed ?? null),
+        has_passed,
+        is_locked,
+        prerequisite_quiz_title: prereq?.title ?? null,
+      };
+      return card;
+    });
 
     const recent = db.attempts
       .filter((a) => a.guest_id === guestId && a.status !== "in_progress")
@@ -928,13 +1080,30 @@ export async function listStudentHomeData(guestId: string) {
       .from("quizzes")
       .select("*, subject:subjects(*), quiz_questions(count)")
       .eq("status", "published")
-      .order("created_at", { ascending: false }),
+      .order("sort_order", { ascending: true })
+      .order("created_at", { ascending: true }),
     supabase.rpc("list_guest_attempts", { p_guest_id: guestId }),
   ]);
 
   const attemptList = (attempts ?? []) as Attempt[];
+  const passedQuizIds = new Set(
+    attemptList
+      .filter((a) => !a.is_retry_wrong && a.passed === true)
+      .map((a) => a.quiz_id)
+  );
 
-  const cards: StudentQuizCard[] = (quizzes ?? []).map((quiz) => {
+  const normalizedQuizzes = (quizzes ?? []).map((q) => ({
+    ...q,
+    show_score: q.show_score ?? true,
+    min_duration_seconds: q.min_duration_seconds ?? null,
+    prerequisite_quiz_id: q.prerequisite_quiz_id ?? null,
+    sort_order: q.sort_order ?? 0,
+    question_count: q.quiz_questions?.[0]?.count ?? 0,
+  })) as Quiz[];
+
+  const quizzesById = new Map(normalizedQuizzes.map((q) => [q.id, q]));
+
+  const cards: StudentQuizCard[] = normalizedQuizzes.map((quiz) => {
     const mine = attemptList.filter(
       (a) => a.quiz_id === quiz.id && !a.is_retry_wrong
     );
@@ -942,26 +1111,23 @@ export async function listStudentHomeData(guestId: string) {
       if (!acc || cur.score > acc.score) return cur;
       return acc;
     }, null);
+    const prereq = quiz.prerequisite_quiz_id
+      ? quizzesById.get(quiz.prerequisite_quiz_id)
+      : undefined;
+    const has_passed = passedQuizIds.has(quiz.id);
+    const is_locked = Boolean(prereq && !passedQuizIds.has(prereq.id));
     return {
       ...quiz,
-      question_count: quiz.quiz_questions?.[0]?.count ?? 0,
       best_score: best?.score ?? null,
       best_max_score: best?.max_score ?? null,
       attempt_count: mine.length,
       completed: mine.length > 0,
-      best_passed: best?.passed ?? null,
+      best_passed: has_passed ? true : (best?.passed ?? null),
+      has_passed,
+      is_locked,
+      prerequisite_quiz_title: prereq?.title ?? null,
     } as StudentQuizCard;
   });
-
-  const quizzesById = new Map(
-    (quizzes ?? []).map((q) => [
-      q.id,
-      {
-        ...q,
-        question_count: q.quiz_questions?.[0]?.count ?? 0,
-      } as Quiz,
-    ])
-  );
 
   const recent = attemptList.slice(0, 5).map((a) => ({
     ...a,
@@ -971,6 +1137,43 @@ export async function listStudentHomeData(guestId: string) {
   return {
     quizzes: cards,
     recent,
+  };
+}
+
+/** Tìm đề tiếp theo được liên kết (có prerequisite_quiz_id = quizId). */
+export async function getNextLinkedQuiz(
+  quizId: string
+): Promise<Pick<Quiz, "id" | "title" | "subject"> | null> {
+  if (USE_MOCK) {
+    const next = db.quizzes
+      .filter(
+        (q) => q.status === "published" && q.prerequisite_quiz_id === quizId
+      )
+      .map(enrichQuiz)
+      .sort(compareQuizOrder)[0];
+    return next
+      ? { id: next.id, title: next.title, subject: next.subject }
+      : null;
+  }
+
+  const supabase = await createClient();
+  const { data } = await supabase
+    .from("quizzes")
+    .select("id, title, subject:subjects(*)")
+    .eq("status", "published")
+    .eq("prerequisite_quiz_id", quizId)
+    .order("sort_order", { ascending: true })
+    .order("created_at", { ascending: true })
+    .limit(1)
+    .maybeSingle();
+
+  if (!data) return null;
+  return {
+    id: data.id as string,
+    title: data.title as string,
+    subject: (Array.isArray(data.subject)
+      ? data.subject[0]
+      : data.subject) as Subject | undefined,
   };
 }
 
@@ -1052,6 +1255,28 @@ export async function startAttempt(
       throw new Error("Quiz không khả dụng");
     }
 
+    // Enforce prerequisite quiz (linking setting)
+    if (quiz.prerequisite_quiz_id) {
+      const prereq = db.quizzes.find(
+        (q) => q.id === quiz.prerequisite_quiz_id && q.status === "published"
+      );
+      if (prereq) {
+        const hasPassedPrereq = db.attempts.some(
+          (a) =>
+            a.quiz_id === prereq.id &&
+            a.guest_id === guestId &&
+            a.status !== "in_progress" &&
+            !a.is_retry_wrong &&
+            a.passed === true
+        );
+        if (!hasPassedPrereq) {
+          throw new Error(
+            `Bạn cần làm đạt đề "${prereq.title}" trước khi mở đề này`
+          );
+        }
+      }
+    }
+
     let questions = getQuizQuestionsDetailed(quizId);
     let is_retry_wrong = false;
     let parent_attempt_id: string | null = null;
@@ -1121,18 +1346,18 @@ export async function startAttempt(
       }
     }
 
-    // Shuffle logic: nếu quiz bật shuffle_on_retry VÀ đây không phải lần đầu làm (attempt_count > 0)
+    // Shuffle logic: đảo câu hỏi & đáp án mỗi lần làm lại (lần 2+ hoặc làm lại câu sai)
     let shuffled_question_order: string[] | null = null;
     let shuffled_option_orders: Record<string, string[]> | null = null;
 
-    if (quiz.shuffle_on_retry && !is_retry_wrong) {
-      const completedCount = await countCompletedAttempts(quizId, guestId);
-      if (completedCount > 0) {
-        // Đảo thứ tự câu hỏi
+    if (quiz.shuffle_on_retry) {
+      const shouldShuffle = is_retry_wrong
+        ? true
+        : (await countCompletedAttempts(quizId, guestId)) > 0;
+      if (shouldShuffle) {
         const shuffledQuestions = shuffleArray(questions);
         shuffled_question_order = shuffledQuestions.map((q) => q.id);
 
-        // Đảo thứ tự đáp án cho từng câu
         shuffled_option_orders = {};
         for (const q of questions) {
           const optionIds = (q.options ?? []).map((o) => o.id);
@@ -1204,6 +1429,24 @@ export async function submitAttempt(
       throw new Error("Không được nộp bài này");
     }
 
+    const quiz = db.quizzes.find((q) => q.id === attempt.quiz_id);
+    const elapsedSeconds = Math.max(
+      0,
+      Math.floor((Date.now() - new Date(attempt.started_at).getTime()) / 1000)
+    );
+    if (
+      !expired &&
+      quiz?.min_duration_seconds &&
+      quiz.min_duration_seconds > 0 &&
+      elapsedSeconds + 2 < quiz.min_duration_seconds
+    ) {
+      const remaining = quiz.min_duration_seconds - elapsedSeconds;
+      const mins = Math.round((quiz.min_duration_seconds / 60) * 10) / 10;
+      throw new Error(
+        `Cần làm bài tối thiểu ${mins} phút (còn ${remaining} giây nữa mới được nộp)`
+      );
+    }
+
     db.attemptAnswers = db.attemptAnswers.filter(
       (a) => a.attempt_id !== attemptId
     );
@@ -1235,20 +1478,14 @@ export async function submitAttempt(
       });
     }
 
-    const quiz = db.quizzes.find((q) => q.id === attempt.quiz_id);
     const percent =
       attempt.max_score > 0 ? (score * 100) / attempt.max_score : 0;
     attempt.score = score;
     attempt.correct_count = correct_count;
     attempt.submitted_at = new Date().toISOString();
-    attempt.duration_seconds = Math.max(
-      0,
-      Math.floor(
-        (Date.now() - new Date(attempt.started_at).getTime()) / 1000
-      )
-    );
+    attempt.duration_seconds = elapsedSeconds;
     attempt.status = expired ? "expired" : "submitted";
-    attempt.passed = percent >= (quiz?.pass_percent ?? 85);
+    attempt.passed = percent >= (quiz?.pass_percent ?? 70);
     const enriched = enrichAttempt(attempt);
     after(() => notifyAttemptSubmitted(enriched));
     return enriched;

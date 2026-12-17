@@ -46,6 +46,7 @@ SUPABASE_SERVICE_ROLE_KEY=...
    - `supabase/migrations/20260324000009_retry_wrong_after_fails.sql`
    - `supabase/migrations/20260324000010_shuffle_on_retry.sql`
    - `supabase/migrations/20260324000011_shuffle_start_attempt.sql`
+   - `supabase/migrations/20261217000001_quiz_rules_and_linking.sql`
    - `supabase/seed.sql` (môn / quiz / câu hỏi mẫu)
 
 3. Seed dữ liệu:

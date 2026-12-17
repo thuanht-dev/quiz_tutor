@@ -1,9 +1,9 @@
-﻿"use client";
+"use client";
 
 import { useState } from "react";
 import Link from "next/link";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { ClipboardList, Loader2, Plus, Trash2 } from "lucide-react";
+import { ClipboardList, Link2, Loader2, Plus, Trash2 } from "lucide-react";
 import { toast } from "sonner";
 import { PageHeader, EmptyState, ErrorState } from "@/components/shared/states";
 import { TableSkeleton } from "@/components/shared/skeletons";
@@ -26,7 +26,12 @@ import {
 } from "@/components/ui/table";
 import { deleteQuiz, listQuizzes, listSubjects } from "@/lib/repositories";
 import { QUIZ_STATUS_LABELS } from "@/lib/constants";
-import { formatDuration, relativeTime } from "@/lib/utils/format";
+import {
+  formatDuration,
+  formatScore10Value,
+  percentToScore10,
+  relativeTime,
+} from "@/lib/utils/format";
 import { cn } from "@/lib/utils";
 
 const STATUS_BADGE_CLASS: Record<string, string> = {
@@ -164,11 +169,12 @@ export function QuizzesList() {
           <Table>
             <TableHeader>
               <TableRow>
+                <TableHead className="w-12">#</TableHead>
                 <TableHead>Tiêu đề</TableHead>
                 <TableHead>Môn học</TableHead>
                 <TableHead>Trạng thái</TableHead>
-                <TableHead>Số câu hỏi</TableHead>
-                <TableHead>Thời gian</TableHead>
+                <TableHead>Số câu</TableHead>
+                <TableHead>Quy định</TableHead>
                 <TableHead>Ngày tạo</TableHead>
                 <TableHead className="text-right">Thao tác</TableHead>
               </TableRow>
@@ -176,13 +182,24 @@ export function QuizzesList() {
             <TableBody>
               {data.map((quiz) => (
                 <TableRow key={quiz.id}>
+                  <TableCell className="font-mono text-xs font-bold text-slate-400">
+                    {quiz.sort_order ?? 0}
+                  </TableCell>
                   <TableCell>
-                    <Link
-                      href={`/admin/quizzes/${quiz.id}`}
-                      className="font-bold text-teal-700 hover:underline"
-                    >
-                      {quiz.title}
-                    </Link>
+                    <div className="space-y-1">
+                      <Link
+                        href={`/admin/quizzes/${quiz.id}`}
+                        className="font-bold text-teal-700 hover:underline"
+                      >
+                        {quiz.title}
+                      </Link>
+                      {quiz.prerequisite_quiz ? (
+                        <div className="flex items-center gap-1 text-xs text-indigo-600">
+                          <Link2 className="size-3 shrink-0" />
+                          <span>Sau: {quiz.prerequisite_quiz.title}</span>
+                        </div>
+                      ) : null}
+                    </div>
                   </TableCell>
                   <TableCell>
                     {quiz.subject ? (
@@ -203,9 +220,26 @@ export function QuizzesList() {
                   </TableCell>
                   <TableCell>{quiz.question_count ?? 0}</TableCell>
                   <TableCell>
-                    {quiz.time_limit_seconds
-                      ? formatDuration(quiz.time_limit_seconds)
-                      : "Không giới hạn"}
+                    <div className="flex flex-wrap gap-1 text-xs">
+                      <Badge variant="outline" className="border-slate-200 text-slate-600">
+                        Đạt ≥ {formatScore10Value(percentToScore10(quiz.pass_percent ?? 70))}/10
+                      </Badge>
+                      {quiz.min_duration_seconds ? (
+                        <Badge variant="outline" className="border-amber-200 bg-amber-50 text-amber-700">
+                          Tối thiểu {Math.round(quiz.min_duration_seconds / 60)}p
+                        </Badge>
+                      ) : null}
+                      {quiz.time_limit_seconds ? (
+                        <Badge variant="outline" className="border-slate-200 text-slate-600">
+                          Tối đa {formatDuration(quiz.time_limit_seconds)}
+                        </Badge>
+                      ) : null}
+                      {quiz.show_score === false ? (
+                        <Badge variant="outline" className="border-slate-200 text-slate-500">
+                          Ẩn điểm
+                        </Badge>
+                      ) : null}
+                    </div>
                   </TableCell>
                   <TableCell className="text-slate-500">
                     {relativeTime(quiz.created_at)}

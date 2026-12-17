@@ -30,17 +30,26 @@ export interface Quiz {
   title: string;
   description: string | null;
   time_limit_seconds: number | null;
+  /** Thời gian tối thiểu (giây) học sinh phải làm trước khi được nộp bài. */
+  min_duration_seconds: number | null;
   pass_percent: number;
+  /** Hiển thị điểm (thang điểm 10) cho học sinh. */
+  show_score: boolean;
   /** Số lần làm bài đầy đủ không đạt trước khi mở làm lại câu sai. 0 = tắt. */
   retry_wrong_after_fails: number;
   auto_advance_on_answer: boolean;
   show_explanation_on_answer: boolean;
   /** Đảo câu hỏi và đáp án khi làm bài lại (lần 2+). */
   shuffle_on_retry: boolean;
+  /** Đề tiên quyết phải làm đạt trước khi mở đề này. */
+  prerequisite_quiz_id: string | null;
+  /** Thứ tự hiển thị đề (nhỏ hơn đứng trước). */
+  sort_order: number;
   status: QuizStatus;
   created_at: string;
   updated_at?: string;
   subject?: Subject;
+  prerequisite_quiz?: { id: string; title: string } | null;
   question_count?: number;
 }
 
@@ -125,6 +134,12 @@ export interface StudentQuizCard extends Quiz {
   attempt_count: number;
   completed: boolean;
   best_passed: boolean | null;
+  /** Học sinh đã từng làm đạt đề này chưa. */
+  has_passed: boolean;
+  /** Đề bị khóa do chưa làm đạt đề tiên quyết. */
+  is_locked: boolean;
+  /** Tên đề tiên quyết (nếu có). */
+  prerequisite_quiz_title: string | null;
 }
 
 export interface NotificationSettings {

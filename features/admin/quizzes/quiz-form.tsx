@@ -1,10 +1,11 @@
-﻿"use client";
+"use client";
 
+import { useMemo } from "react";
 import { useRouter } from "next/navigation";
-import { useForm, Controller } from "react-hook-form";
+import { useForm, Controller, useWatch } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Loader2, Save } from "lucide-react";
+import { Link2, Loader2, Save } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -18,10 +19,40 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
-import { createQuiz, listSubjects, updateQuiz } from "@/lib/repositories";
+import {
+  createQuiz,
+  listQuizzes,
+  listSubjects,
+  updateQuiz,
+} from "@/lib/repositories";
 import { QUIZ_STATUS_LABELS } from "@/lib/constants";
+import {
+  formatScore10Value,
+  percentToScore10,
+  score10ToPercent,
+} from "@/lib/utils/format";
 import { quizSchema, type QuizValues } from "@/lib/validations/schemas";
 import type { Quiz } from "@/types/database";
+
+const NO_PREREQUISITE = "__none__";
+
+function isDescendantQuiz(
+  candidateId: string,
+  currentQuizId: string,
+  allQuizzes: Quiz[]
+) {
+  const map = new Map(
+    allQuizzes.map((q) => [q.id, q.prerequisite_quiz_id ?? null])
+  );
+  const visited = new Set<string>([currentQuizId]);
+  let cursor: string | null = candidateId;
+  while (cursor) {
+    if (visited.has(cursor)) return true;
+    visited.add(cursor);
+    cursor = map.get(cursor) ?? null;
+  }
+  return false;
+}
 
 export function QuizForm({
   quiz,
@@ -39,6 +70,20 @@ export function QuizForm({
     queryFn: () => listSubjects(),
   });
 
+  const { data: allQuizzes } = useQuery({
+    queryKey: ["quizzes", { subject: "all", status: "all" }],
+    queryFn: () => listQuizzes(),
+  });
+
+  const prerequisiteOptions = useMemo(() => {
+    const list = allQuizzes ?? [];
+    return list.filter((q) => {
+      if (!quiz) return true;
+      if (q.id === quiz.id) return false;
+      return !isDescendantQuiz(q.id, quiz.id, list);
+    });
+  }, [allQuizzes, quiz]);
+
   const form = useForm<QuizValues>({
     resolver: zodResolver(quizSchema),
     values: {
@@ -46,13 +91,22 @@ export function QuizForm({
       subject_id: quiz?.subject_id ?? "",
       description: quiz?.description ?? "",
       time_limit_seconds: quiz?.time_limit_seconds ?? null,
-      pass_percent: quiz?.pass_percent ?? 85,
+      min_duration_seconds: quiz?.min_duration_seconds ?? null,
+      pass_percent: quiz?.pass_percent ?? 70,
+      show_score: quiz?.show_score ?? true,
       retry_wrong_after_fails: quiz?.retry_wrong_after_fails ?? 3,
       auto_advance_on_answer: quiz?.auto_advance_on_answer ?? false,
       show_explanation_on_answer: quiz?.show_explanation_on_answer ?? false,
-      shuffle_on_retry: quiz?.shuffle_on_retry ?? false,
+      shuffle_on_retry: quiz?.shuffle_on_retry ?? true,
+      prerequisite_quiz_id: quiz?.prerequisite_quiz_id ?? null,
+      sort_order: quiz?.sort_order ?? 0,
       status: quiz?.status ?? "draft",
     },
+  });
+
+  const watchedPassPercent = useWatch({
+    control: form.control,
+    name: "pass_percent",
   });
 
   const mutation = useMutation({
@@ -178,7 +232,9 @@ export function QuizForm({
 
       <div className="grid gap-4 sm:grid-cols-2">
         <div className="space-y-2">
-          <Label htmlFor="quiz-time-limit">Thời gian làm bài (phút, tuỳ chọn)</Label>
+          <Label htmlFor="quiz-time-limit">
+            Thời gian làm tối đa (phút, tuỳ chọn)
+          </Label>
           <Controller
             control={form.control}
             name="time_limit_seconds"
@@ -199,20 +255,75 @@ export function QuizForm({
               />
             )}
           />
+          <p className="text-xs text-slate-500">
+            Hết giờ hệ thống tự động nộp bài. Để trống nếu không giới hạn.
+          </p>
         </div>
 
         <div className="space-y-2">
-          <Label htmlFor="quiz-pass-percent">Điểm đạt (%)</Label>
-          <Input
-            id="quiz-pass-percent"
-            type="number"
-            min={1}
-            max={100}
-            className="h-11 rounded-xl"
-            {...form.register("pass_percent", { valueAsNumber: true })}
+          <Label htmlFor="quiz-min-duration">
+            Thời gian tối thiểu mới được nộp (phút, tuỳ chọn)
+          </Label>
+          <Controller
+            control={form.control}
+            name="min_duration_seconds"
+            render={({ field }) => (
+              <Input
+                id="quiz-min-duration"
+                type="number"
+                min={1}
+                className="h-11 rounded-xl"
+                placeholder="Không bắt buộc"
+                value={field.value ? Math.round(field.value / 60) : ""}
+                onChange={(e) => {
+                  const raw = e.target.value;
+                  field.onChange(
+                    raw.trim() === "" ? null : Math.round(Number(raw) * 60)
+                  );
+                }}
+              />
+            )}
           />
           <p className="text-xs text-slate-500">
-            Học sinh đạt từ mức này trở lên được tính là &quot;Đạt&quot; (mặc định 85%).
+            Học sinh phải làm tối thiểu X phút mới bấm được nút nộp bài.
+          </p>
+          {form.formState.errors.min_duration_seconds ? (
+            <p className="text-sm text-rose-500">
+              {form.formState.errors.min_duration_seconds.message}
+            </p>
+          ) : null}
+        </div>
+
+        <div className="space-y-2">
+          <Label htmlFor="quiz-pass-percent">Điểm đạt (thang điểm 10)</Label>
+          <Controller
+            control={form.control}
+            name="pass_percent"
+            render={({ field }) => {
+              const score10 = percentToScore10(field.value ?? 70);
+              return (
+                <Input
+                  id="quiz-pass-percent"
+                  type="number"
+                  min={0.5}
+                  max={10}
+                  step={0.5}
+                  className="h-11 rounded-xl"
+                  value={score10}
+                  onChange={(e) => {
+                    const num = Number(e.target.value);
+                    if (Number.isNaN(num)) return;
+                    const clamped = Math.min(10, Math.max(0.5, num));
+                    field.onChange(score10ToPercent(clamped));
+                  }}
+                />
+              );
+            }}
+          />
+          <p className="text-xs text-slate-500">
+            Mặc định <strong>7/10</strong> (= 70%). Dưới{" "}
+            {formatScore10Value(percentToScore10(watchedPassPercent ?? 70))}{" "}
+            điểm học sinh phải làm lại.
           </p>
           {form.formState.errors.pass_percent ? (
             <p className="text-sm text-rose-500">
@@ -247,8 +358,123 @@ export function QuizForm({
         </div>
       </div>
 
+      {/* Thứ tự & Liên kết đề (Linking setting) */}
+      <div className="space-y-4 rounded-2xl border border-indigo-100 bg-indigo-50/50 p-4">
+        <div className="flex items-center gap-2 text-sm font-bold text-indigo-800">
+          <Link2 className="size-4" />
+          <span>Thứ tự &amp; Liên kết đề (Làm theo thứ tự)</span>
+        </div>
+        <div className="grid gap-4 sm:grid-cols-3">
+          <div className="space-y-2">
+            <Label htmlFor="quiz-sort-order">Thứ tự hiển thị</Label>
+            <Input
+              id="quiz-sort-order"
+              type="number"
+              min={0}
+              className="h-11 rounded-xl bg-white"
+              {...form.register("sort_order", { valueAsNumber: true })}
+            />
+            <p className="text-xs text-slate-500">
+              Số nhỏ hơn hiện trước (VD: 1, 2, 3...).
+            </p>
+            {form.formState.errors.sort_order ? (
+              <p className="text-sm text-rose-500">
+                {form.formState.errors.sort_order.message}
+              </p>
+            ) : null}
+          </div>
+
+          <div className="space-y-2 sm:col-span-2">
+            <Label>Đề tiên quyết cần đạt trước (tuỳ chọn)</Label>
+            <Controller
+              control={form.control}
+              name="prerequisite_quiz_id"
+              render={({ field }) => (
+                <Select
+                  value={field.value ?? NO_PREREQUISITE}
+                  onValueChange={(v) =>
+                    field.onChange(!v || v === NO_PREREQUISITE ? null : v)
+                  }
+                  items={[
+                    { value: NO_PREREQUISITE, label: "Không yêu cầu (mở sẵn)" },
+                    ...prerequisiteOptions.map((q) => ({
+                      value: q.id,
+                      label: `${q.sort_order ? `#${q.sort_order} · ` : ""}${q.title}${q.subject ? ` (${q.subject.name})` : ""}`,
+                    })),
+                  ]}
+                >
+                  <SelectTrigger className="h-11 w-full rounded-xl bg-white">
+                    <SelectValue placeholder="Không yêu cầu (mở sẵn)" />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value={NO_PREREQUISITE}>
+                      Không yêu cầu (mở sẵn)
+                    </SelectItem>
+                    {prerequisiteOptions.map((q) => (
+                      <SelectItem key={q.id} value={q.id}>
+                        {q.sort_order ? `#${q.sort_order} · ` : ""}
+                        {q.title}
+                        {q.subject ? ` (${q.subject.name})` : ""}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              )}
+            />
+            <p className="text-xs text-slate-500">
+              Học sinh phải làm đạt đề tiên quyết này mới mở khóa và chuyển sang
+              được đề hiện tại.
+            </p>
+          </div>
+        </div>
+      </div>
+
       <div className="space-y-3 rounded-2xl border border-teal-100 bg-teal-50/50 p-4">
         <p className="text-sm font-bold text-teal-800">Tuỳ chọn khi làm bài</p>
+        <Controller
+          control={form.control}
+          name="show_score"
+          render={({ field }) => (
+            <div className="flex items-start justify-between gap-4 rounded-xl bg-white px-4 py-3">
+              <div className="min-w-0">
+                <Label htmlFor="quiz-show-score" className="text-slate-800">
+                  Hiển thị điểm (thang điểm 10)
+                </Label>
+                <p className="mt-0.5 text-xs text-slate-500">
+                  Hiển thị số điểm quy đổi thang 10 cho học sinh ở trang kết quả
+                  và trang chủ.
+                </p>
+              </div>
+              <Switch
+                id="quiz-show-score"
+                checked={field.value}
+                onCheckedChange={field.onChange}
+              />
+            </div>
+          )}
+        />
+        <Controller
+          control={form.control}
+          name="shuffle_on_retry"
+          render={({ field }) => (
+            <div className="flex items-start justify-between gap-4 rounded-xl bg-white px-4 py-3">
+              <div className="min-w-0">
+                <Label htmlFor="quiz-shuffle-retry" className="text-slate-800">
+                  Đảo câu hỏi &amp; đáp án mỗi lần làm lại
+                </Label>
+                <p className="mt-0.5 text-xs text-slate-500">
+                  Khi học sinh làm lại (lần 2 trở đi hoặc làm lại câu sai), thứ
+                  tự câu hỏi và đáp án đều được đảo ngẫu nhiên.
+                </p>
+              </div>
+              <Switch
+                id="quiz-shuffle-retry"
+                checked={field.value}
+                onCheckedChange={field.onChange}
+              />
+            </div>
+          )}
+        />
         <Controller
           control={form.control}
           name="auto_advance_on_answer"
@@ -285,27 +511,6 @@ export function QuizForm({
               </div>
               <Switch
                 id="quiz-show-explain"
-                checked={field.value}
-                onCheckedChange={field.onChange}
-              />
-            </div>
-          )}
-        />
-        <Controller
-          control={form.control}
-          name="shuffle_on_retry"
-          render={({ field }) => (
-            <div className="flex items-start justify-between gap-4 rounded-xl bg-white px-4 py-3">
-              <div className="min-w-0">
-                <Label htmlFor="quiz-shuffle-retry" className="text-slate-800">
-                  Đảo câu hỏi & đáp án khi làm lại
-                </Label>
-                <p className="mt-0.5 text-xs text-slate-500">
-                  Từ lần làm bài thứ 2 trở đi, thứ tự câu hỏi và đáp án sẽ được đảo ngẫu nhiên.
-                </p>
-              </div>
-              <Switch
-                id="quiz-shuffle-retry"
                 checked={field.value}
                 onCheckedChange={field.onChange}
               />

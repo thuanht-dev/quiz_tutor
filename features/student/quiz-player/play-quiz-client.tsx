@@ -27,6 +27,7 @@ export function PlayQuizClient({ quizId }: { quizId: string }) {
         quiz: Quiz;
         questions: Question[];
         attemptId: string;
+        startedAt: string;
         isRetryWrong: boolean;
       }
   >({ status: "loading" });
@@ -61,6 +62,7 @@ export function PlayQuizClient({ quizId }: { quizId: string }) {
             quiz: play.quiz,
             questions: play.questions,
             attemptId: play.attempt.id,
+            startedAt: play.attempt.started_at,
             isRetryWrong: !!retryFrom,
           });
         }
@@ -116,6 +118,7 @@ export function PlayQuizClient({ quizId }: { quizId: string }) {
       quiz={state.quiz}
       questions={state.questions}
       attemptId={state.attemptId}
+      startedAt={state.startedAt}
       timeLimit={state.quiz.time_limit_seconds ?? null}
       isRetryWrong={state.isRetryWrong}
       guestId={guestId}

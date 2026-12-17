@@ -10,6 +10,7 @@ import {
   ChevronRight,
   Clock,
   HelpCircle,
+  Hourglass,
   Lightbulb,
   Loader2,
   Send,
@@ -30,7 +31,11 @@ import {
 } from "@/components/ui/dialog";
 import { submitAttempt } from "@/lib/repositories";
 import { cn } from "@/lib/utils";
-import { formatTimer } from "@/lib/utils/format";
+import {
+  formatScore10Value,
+  formatTimer,
+  percentToScore10,
+} from "@/lib/utils/format";
 import { playSelectBeep } from "@/lib/utils/sounds";
 import { useQuizSession } from "@/stores/quiz-session";
 import type { OptionLabel, Question, Quiz } from "@/types/database";
@@ -61,10 +66,13 @@ const OPTION_LABEL_STYLES: Record<
   },
 };
 
+const DISPLAY_LABELS: OptionLabel[] = ["A", "B", "C", "D"];
+
 export function QuizPlayer({
   quiz,
   questions,
   attemptId,
+  startedAt,
   timeLimit,
   isRetryWrong = false,
   guestId,
@@ -72,6 +80,7 @@ export function QuizPlayer({
   quiz: Quiz;
   questions: Question[];
   attemptId: string;
+  startedAt: string;
   timeLimit: number | null;
   isRetryWrong?: boolean;
   guestId: string;
@@ -79,6 +88,10 @@ export function QuizPlayer({
   const router = useRouter();
   const autoAdvance = quiz.auto_advance_on_answer ?? false;
   const showExplain = quiz.show_explanation_on_answer ?? false;
+  const minDuration = quiz.min_duration_seconds ?? null;
+  const passScore10Text = formatScore10Value(
+    percentToScore10(quiz.pass_percent ?? 70)
+  );
 
   const sessionAttemptId = useQuizSession((s) => s.attemptId);
   const currentIndex = useQuizSession((s) => s.currentIndex);
@@ -92,10 +105,26 @@ export function QuizPlayer({
   const reset = useQuizSession((s) => s.reset);
 
   const [submitting, setSubmitting] = useState(false);
+  const [nowMs, setNowMs] = useState(() => Date.now());
   const submittingRef = useRef(false);
   const autoSubmittedRef = useRef(false);
   const audioCtxRef = useRef<AudioContext | null>(null);
   const advanceTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  useEffect(() => {
+    const interval = setInterval(() => {
+      setNowMs(Date.now());
+    }, 1000);
+    return () => clearInterval(interval);
+  }, []);
+
+  const elapsedSeconds = Math.max(
+    0,
+    Math.floor((nowMs - new Date(startedAt).getTime()) / 1000)
+  );
+  const minRemainingSeconds =
+    minDuration != null ? Math.max(0, minDuration - elapsedSeconds) : 0;
+  const lockedByMinDuration = minRemainingSeconds > 0;
 
   useEffect(() => {
     if (sessionAttemptId !== attemptId) {
@@ -120,6 +149,18 @@ export function QuizPlayer({
   const handleSubmit = useCallback(
     async (expired = false) => {
       if (submittingRef.current) return;
+      if (!expired && minDuration != null) {
+        const currentElapsed = Math.max(
+          0,
+          Math.floor((Date.now() - new Date(startedAt).getTime()) / 1000)
+        );
+        if (currentElapsed < minDuration) {
+          toast.warning(
+            `Cần làm thêm ${formatTimer(minDuration - currentElapsed)} mới được nộp bài nhé!`
+          );
+          return;
+        }
+      }
       submittingRef.current = true;
       setSubmitting(true);
       const toastId = toast.loading(
@@ -144,7 +185,7 @@ export function QuizPlayer({
         setSubmitting(false);
       }
     },
-    [attemptId, guestId, questions, reset, router]
+    [attemptId, guestId, minDuration, questions, reset, router, startedAt]
   );
 
   useEffect(() => {
@@ -177,10 +218,16 @@ export function QuizPlayer({
 
   const selectedOptionId = question ? answers[question.id] : undefined;
   const revealed = Boolean(showExplain && selectedOptionId);
-  const correctOption = useMemo(
-    () => (question?.options ?? []).find((o) => o.is_correct) ?? null,
-    [question]
-  );
+  const correctOptionInfo = useMemo(() => {
+    const opts = question?.options ?? [];
+    const idx = opts.findIndex((o) => o.is_correct);
+    if (idx < 0) return null;
+    return {
+      option: opts[idx],
+      displayLabel: DISPLAY_LABELS[idx] ?? opts[idx].label,
+    };
+  }, [question]);
+  const correctOption = correctOptionInfo?.option ?? null;
   const selectedIsCorrect = Boolean(
     selectedOptionId && correctOption && selectedOptionId === correctOption.id
   );
@@ -248,11 +295,11 @@ export function QuizPlayer({
       const key = e.key.toUpperCase();
       if (!question) return;
       const opts = question.options ?? [];
-      let targetOption = opts.find((o) => o.label === key);
-      if (!targetOption && ["1", "2", "3", "4"].includes(e.key)) {
-        const idx = parseInt(e.key, 10) - 1;
-        targetOption = opts[idx];
+      let targetIdx = DISPLAY_LABELS.indexOf(key as OptionLabel);
+      if (targetIdx < 0 && ["1", "2", "3", "4"].includes(e.key)) {
+        targetIdx = parseInt(e.key, 10) - 1;
       }
+      const targetOption = targetIdx >= 0 ? opts[targetIdx] : undefined;
 
       if (targetOption) {
         e.preventDefault();
@@ -279,20 +326,37 @@ export function QuizPlayer({
         {isRetryWrong ? (
           <div className="flex items-center gap-2 rounded-2xl bg-amber-50 px-3.5 py-2 text-sm font-bold text-amber-800 border border-amber-200/60">
             <Sparkles className="size-4 shrink-0 text-amber-600" />
-            <span>Đang làm lại các câu sai — cần đạt từ {quiz.pass_percent ?? 85}% trở lên.</span>
+            <span>
+              Đang làm lại các câu sai — cần đạt từ {passScore10Text}/10 điểm trở lên.
+            </span>
           </div>
         ) : null}
 
         <div className="flex items-center justify-between gap-3">
           <div className="min-w-0">
-            <div className="flex items-center gap-2">
+            <div className="flex flex-wrap items-center gap-2">
               <span className="inline-flex items-center gap-1 rounded-full bg-indigo-50 px-2.5 py-0.5 text-xs font-bold text-indigo-700 border border-indigo-200/60">
                 <HelpCircle className="size-3.5" />
                 Câu {currentIndex + 1} / {total}
               </span>
-              {!isRetryWrong && quiz.pass_percent ? (
+              {!isRetryWrong ? (
                 <span className="text-xs text-slate-400">
-                  Cần ≥ {quiz.pass_percent}%
+                  Cần ≥ {passScore10Text}/10 điểm
+                </span>
+              ) : null}
+              {minDuration != null ? (
+                <span
+                  className={cn(
+                    "inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-xs font-bold tabular-nums",
+                    lockedByMinDuration
+                      ? "bg-amber-50 text-amber-700 border border-amber-200/70"
+                      : "bg-emerald-50 text-emerald-700 border border-emerald-200/70"
+                  )}
+                >
+                  <Hourglass className="size-3" />
+                  {lockedByMinDuration
+                    ? `Còn ${formatTimer(minRemainingSeconds)} mới được nộp`
+                    : "Đã đủ thời gian nộp bài"}
                 </span>
               ) : null}
             </div>
@@ -383,9 +447,10 @@ export function QuizPlayer({
 
           {/* Options Grid */}
           <div className="grid gap-3 sm:grid-cols-2">
-            {(question.options ?? []).map((option) => {
+            {(question.options ?? []).map((option, optIdx) => {
+              const displayLabel = DISPLAY_LABELS[optIdx] ?? option.label;
               const selected = selectedOptionId === option.id;
-              const labelStyle = OPTION_LABEL_STYLES[option.label];
+              const labelStyle = OPTION_LABEL_STYLES[displayLabel];
               let revealClass = "";
               if (revealed) {
                 if (option.is_correct) {
@@ -431,7 +496,7 @@ export function QuizPlayer({
                           : `${labelStyle.bg} ${labelStyle.text} ${labelStyle.border} border group-hover:scale-105`
                     )}
                   >
-                    {option.label}
+                    {displayLabel}
                   </span>
 
                   <span className="flex-1 leading-snug">{option.content}</span>
@@ -442,7 +507,7 @@ export function QuizPlayer({
                       <CheckCircle2 className="size-5 shrink-0 text-white" />
                     ) : (
                       <kbd className="hidden sm:inline-block rounded px-1.5 py-0.5 text-[10px] font-mono font-medium text-slate-400 bg-slate-100 group-hover:text-indigo-600 group-hover:bg-indigo-50">
-                        {option.label}
+                        {displayLabel}
                       </kbd>
                     )
                   ) : option.is_correct ? (
@@ -483,11 +548,11 @@ export function QuizPlayer({
                   </>
                 )}
               </p>
-              {!selectedIsCorrect && correctOption ? (
+              {!selectedIsCorrect && correctOptionInfo ? (
                 <p className="mt-2.5 rounded-xl bg-white/90 p-3 text-sm font-semibold text-emerald-900 border border-emerald-200 shadow-xs">
                   Đáp án đúng:{" "}
                   <span className="font-display font-bold">
-                    {correctOption.label}. {correctOption.content}
+                    {correctOptionInfo.displayLabel}. {correctOptionInfo.option.content}
                   </span>
                 </p>
               ) : null}
@@ -525,6 +590,18 @@ export function QuizPlayer({
         </p>
 
         {isLast ? (
+          lockedByMinDuration ? (
+            <Button
+              type="button"
+              size="lg"
+              disabled
+              className="kid-btn gap-1.5 bg-amber-100 text-amber-800 disabled:opacity-90"
+              title={`Cần làm tối thiểu ${Math.round((minDuration ?? 0) / 60)} phút mới được nộp bài`}
+            >
+              <Hourglass className="size-4" />
+              Chờ {formatTimer(minRemainingSeconds)} để nộp
+            </Button>
+          ) : (
           <Dialog>
             <DialogTrigger
               render={
@@ -574,7 +651,7 @@ export function QuizPlayer({
                 <Button
                   type="button"
                   className="kid-btn gap-1.5 bg-gradient-to-r from-indigo-600 to-blue-600 text-white hover:from-indigo-700 hover:to-blue-700 shadow-md shadow-indigo-300/40"
-                  disabled={submitting}
+                  disabled={submitting || lockedByMinDuration}
                   onClick={() => handleSubmit(false)}
                 >
                   {submitting ? (
@@ -588,6 +665,7 @@ export function QuizPlayer({
               </DialogFooter>
             </DialogContent>
           </Dialog>
+          )
         ) : (
           <Button
             type="button"

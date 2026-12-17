@@ -7,7 +7,9 @@ import {
   ChevronRight,
   Clock,
   History,
+  Hourglass,
   ListChecks,
+  Lock,
   PlayCircle,
   RotateCcw,
   Sparkles,
@@ -17,7 +19,14 @@ import { PendingLink } from "@/components/shared/pending-link";
 import { Badge } from "@/components/ui/badge";
 import { EmptyState, PageHeader } from "@/components/shared/states";
 import { cn } from "@/lib/utils";
-import { formatDuration, relativeTime, scorePercent } from "@/lib/utils/format";
+import {
+  formatDuration,
+  formatScore10,
+  formatScore10Value,
+  percentToScore10,
+  relativeTime,
+  scorePercent,
+} from "@/lib/utils/format";
 import type { Attempt, StudentQuizCard } from "@/types/database";
 
 function hexToRgba(hex: string, alpha: number) {
@@ -38,32 +47,54 @@ function hexToRgba(hex: string, alpha: number) {
 
 function QuizCard({ quiz, index }: { quiz: StudentQuizCard; index: number }) {
   const color = quiz.subject?.color ?? "#0EA5E9";
-  const percent =
-    quiz.completed && quiz.best_max_score
-      ? scorePercent(quiz.best_score ?? 0, quiz.best_max_score)
-      : null;
+  const showScore = quiz.show_score ?? true;
+  const passScore10 = formatScore10Value(
+    percentToScore10(quiz.pass_percent ?? 70)
+  );
+  const hasBestScore = quiz.completed && quiz.best_max_score;
+  const bestScoreText = hasBestScore
+    ? formatScore10(quiz.best_score ?? 0, quiz.best_max_score!)
+    : null;
+  const locked = quiz.is_locked;
 
   return (
     <motion.div
       initial={{ opacity: 0, y: 24 }}
       animate={{ opacity: 1, y: 0 }}
       transition={{ delay: index * 0.06, type: "spring", stiffness: 260, damping: 22 }}
-      whileHover={{ y: -4 }}
-      className="kid-card flex flex-col gap-4 border-2 p-5"
-      style={{ borderColor: hexToRgba(color, 0.3) }}
+      whileHover={locked ? undefined : { y: -4 }}
+      className={cn(
+        "kid-card flex flex-col gap-4 border-2 p-5",
+        locked && "bg-slate-50/80 opacity-80"
+      )}
+      style={{
+        borderColor: locked ? "rgba(148, 163, 184, 0.35)" : hexToRgba(color, 0.3),
+      }}
     >
       <div className="flex items-start justify-between gap-2">
-        <span
-          className="inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-xs font-bold"
-          style={{ backgroundColor: hexToRgba(color, 0.15), color }}
-        >
-          <Sparkles className="size-3.5" />
-          {quiz.subject?.name ?? "Môn học"}
-        </span>
-        {quiz.completed ? (
+        <div className="flex flex-wrap items-center gap-1.5">
+          {quiz.sort_order > 0 ? (
+            <span className="inline-flex items-center rounded-full bg-slate-100 px-2.5 py-1 text-xs font-bold text-slate-600">
+              #{quiz.sort_order}
+            </span>
+          ) : null}
+          <span
+            className="inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-xs font-bold"
+            style={{ backgroundColor: hexToRgba(color, 0.15), color }}
+          >
+            <Sparkles className="size-3.5" />
+            {quiz.subject?.name ?? "Môn học"}
+          </span>
+        </div>
+        {locked ? (
+          <Badge className="gap-1 border-0 bg-slate-200 text-slate-600">
+            <Lock className="size-3.5" />
+            Chưa mở khóa
+          </Badge>
+        ) : quiz.completed ? (
           <Badge
             className={cn(
-              "gap-1",
+              "gap-1 border-0",
               quiz.best_passed
                 ? "bg-emerald-100 text-emerald-700"
                 : "bg-amber-100 text-amber-800"
@@ -99,46 +130,75 @@ function QuizCard({ quiz, index }: { quiz: StudentQuizCard; index: number }) {
             <Clock className="size-4" /> Không giới hạn
           </span>
         )}
+        {quiz.min_duration_seconds ? (
+          <span className="inline-flex items-center gap-1 text-amber-700">
+            <Hourglass className="size-3.5" /> Tối thiểu{" "}
+            {Math.round(quiz.min_duration_seconds / 60)} phút
+          </span>
+        ) : null}
       </div>
 
-      {percent !== null ? (
+      {locked && quiz.prerequisite_quiz_title ? (
+        <div className="flex items-start gap-2 rounded-2xl border border-slate-200 bg-white px-3 py-2 text-xs text-slate-600">
+          <Lock className="mt-0.5 size-3.5 shrink-0 text-slate-400" />
+          <span>
+            Cần đạt đề <strong>{quiz.prerequisite_quiz_title}</strong> trước khi
+            làm đề này.
+          </span>
+        </div>
+      ) : quiz.completed ? (
         <div className="flex items-center gap-2 rounded-2xl bg-amber-50 px-3 py-2 text-amber-700">
           <Trophy className="size-4 shrink-0" />
           <span className="text-sm font-bold">
-            Điểm cao nhất: {percent}% (cần ≥ {quiz.pass_percent ?? 85}%)
+            {showScore && bestScoreText
+              ? `Điểm cao nhất: ${bestScoreText} (cần ≥ ${passScore10}/10)`
+              : quiz.best_passed
+                ? "Đã đạt yêu cầu"
+                : "Chưa đạt — hãy làm lại"}
           </span>
           {quiz.attempt_count > 1 ? (
             <span className="ml-auto shrink-0 text-xs text-amber-600/80">
-              Đã làm {quiz.attempt_count} lần
+              {quiz.attempt_count} lần
             </span>
           ) : null}
         </div>
       ) : null}
 
-      <PendingLink
-        href={`/quizzes/${quiz.id}/play`}
-        className="kid-btn mt-auto inline-flex items-center justify-center gap-2 text-white shadow-md transition-transform hover:-translate-y-0.5 hover:shadow-lg active:translate-y-0"
-        style={{ backgroundColor: color }}
-      >
-        {quiz.completed ? (
-          <>
-            <RotateCcw className="size-4" /> Làm lại
-          </>
-        ) : (
-          <>
-            <PlayCircle className="size-4" /> Làm bài
-          </>
-        )}
-      </PendingLink>
+      {locked ? (
+        <button
+          type="button"
+          disabled
+          className="kid-btn mt-auto inline-flex cursor-not-allowed items-center justify-center gap-2 bg-slate-200 text-slate-500"
+        >
+          <Lock className="size-4" /> Đang khóa
+        </button>
+      ) : (
+        <PendingLink
+          href={`/quizzes/${quiz.id}/play`}
+          className="kid-btn mt-auto inline-flex items-center justify-center gap-2 text-white shadow-md transition-transform hover:-translate-y-0.5 hover:shadow-lg active:translate-y-0"
+          style={{ backgroundColor: color }}
+        >
+          {quiz.completed ? (
+            <>
+              <RotateCcw className="size-4" /> Làm lại
+            </>
+          ) : (
+            <>
+              <PlayCircle className="size-4" /> Làm bài
+            </>
+          )}
+        </PendingLink>
+      )}
     </motion.div>
   );
 }
 
 function RecentAttemptRow({ attempt, index }: { attempt: Attempt; index: number }) {
   const percent = scorePercent(attempt.score, attempt.max_score);
+  const showScore = attempt.quiz?.show_score ?? true;
   const color = attempt.quiz?.subject?.color ?? "#0EA5E9";
   const tone =
-    percent >= 80
+    attempt.passed === true || percent >= 70
       ? "text-emerald-600 bg-emerald-50"
       : percent >= 50
         ? "text-amber-600 bg-amber-50"
@@ -169,7 +229,11 @@ function RecentAttemptRow({ attempt, index }: { attempt: Attempt; index: number 
           </p>
         </div>
         <span className={cn("shrink-0 rounded-full px-3 py-1 text-sm font-bold", tone)}>
-          {percent}%
+          {showScore
+            ? formatScore10(attempt.score, attempt.max_score)
+            : attempt.passed
+              ? "Đạt"
+              : "Chưa đạt"}
         </span>
         <ChevronRight className="size-5 shrink-0 text-slate-300" />
       </Link>

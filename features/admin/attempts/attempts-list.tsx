@@ -1,4 +1,4 @@
-﻿"use client";
+"use client";
 
 import { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
@@ -24,7 +24,7 @@ import {
   TableRow,
 } from "@/components/ui/table";
 import { listAttempts, listQuizzes } from "@/lib/repositories";
-import { formatDuration, relativeTime, scorePercent } from "@/lib/utils/format";
+import { formatDuration, formatScore10, relativeTime } from "@/lib/utils/format";
 import { cn } from "@/lib/utils";
 import type { Attempt } from "@/types/database";
 
@@ -289,23 +289,25 @@ export function AttemptsList() {
                         "—"
                       )}
                     </TableCell>
-                    <TableCell className="font-bold text-slate-700">
-                      {live ? (
-                        <span className="font-normal text-slate-400">
-                          Chưa nộp
-                        </span>
-                      ) : (
-                        <>
-                          {attempt.score}/{attempt.max_score} (
-                          {scorePercent(attempt.score, attempt.max_score)}%)
-                          {attempt.is_retry_wrong ? (
-                            <span className="ml-1 text-xs font-normal text-amber-600">
-                              (câu sai)
+                      <TableCell className="font-bold text-slate-700">
+                        {live ? (
+                          <span className="font-normal text-slate-400">
+                            Chưa nộp
+                          </span>
+                        ) : (
+                          <>
+                            {formatScore10(attempt.score, attempt.max_score)}{" "}
+                            <span className="text-xs font-normal text-slate-500">
+                              ({attempt.correct_count}/{attempt.total_questions} câu)
                             </span>
-                          ) : null}
-                        </>
-                      )}
-                    </TableCell>
+                            {attempt.is_retry_wrong ? (
+                              <span className="ml-1 text-xs font-normal text-amber-600">
+                                (câu sai)
+                              </span>
+                            ) : null}
+                          </>
+                        )}
+                      </TableCell>
                     <TableCell>
                       {live ? (
                         <span className="text-slate-400">—</span>

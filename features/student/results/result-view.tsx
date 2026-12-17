@@ -4,10 +4,13 @@ import { useEffect, useMemo, useRef } from "react";
 import { motion } from "framer-motion";
 import { useQuery } from "@tanstack/react-query";
 import {
+  ArrowRight,
   CheckCircle2,
   Clock,
   Home,
+  Lock,
   RotateCcw,
+  Shuffle,
   Sparkles,
   Target,
   Trophy,
@@ -18,11 +21,17 @@ import { Badge } from "@/components/ui/badge";
 import { buttonVariants } from "@/components/ui/button";
 import { PendingLink } from "@/components/shared/pending-link";
 import { cn } from "@/lib/utils";
-import { formatDuration, scorePercent } from "@/lib/utils/format";
+import {
+  formatDuration,
+  formatScore10Value,
+  percentToScore10,
+  scoreOnTen,
+  scorePercent,
+} from "@/lib/utils/format";
 import { playEncourageTone, playPassFanfare } from "@/lib/utils/sounds";
 import { useQuizSession } from "@/stores/quiz-session";
 import { isAIEnabled } from "@/lib/repositories";
-import type { Attempt, AttemptAnswer } from "@/types/database";
+import type { Attempt, AttemptAnswer, Quiz } from "@/types/database";
 import { AIExplainButton } from "@/features/student/results/ai-explain-button";
 
 const CONFETTI_COLORS = [
@@ -261,6 +270,7 @@ function ReviewItem({
 export function ResultView({
   attempt,
   retryEligibility,
+  nextQuiz,
 }: {
   attempt: Attempt;
   retryEligibility?: {
@@ -268,10 +278,16 @@ export function ResultView({
     failCount: number;
     requiredFails: number;
   } | null;
+  nextQuiz?: Pick<Quiz, "id" | "title" | "subject"> | null;
 }) {
   const percent = scorePercent(attempt.score, attempt.max_score);
+  const score10 = scoreOnTen(attempt.score, attempt.max_score);
+  const score10Text = formatScore10Value(score10);
   const wrong = Math.max(0, attempt.total_questions - attempt.correct_count);
-  const passPercent = attempt.quiz?.pass_percent ?? 85;
+  const passPercent = attempt.quiz?.pass_percent ?? 70;
+  const passScore10Text = formatScore10Value(percentToScore10(passPercent));
+  const showScore = attempt.quiz?.show_score ?? true;
+  const shuffleOnRetry = attempt.quiz?.shuffle_on_retry ?? true;
   const passed = attempt.passed ?? percent >= passPercent;
   const wrongAnswers = (attempt.answers ?? []).filter((a) => !a.is_correct);
   const ringColor = passed ? "#22C55E" : percent >= 50 ? "#F59E0B" : "#F43F5E";
@@ -287,23 +303,18 @@ export function ResultView({
     (retryEligibility?.canRetryWrong ?? false);
   const failCount = retryEligibility?.failCount ?? 0;
 
-  const aiQuery = useQuery({
-    queryKey: ["ai-enabled"],
-    queryFn: () => isAIEnabled(),
-    staleTime: 60_000,
-  });
   // TODO: bật lại khi sửa xong — flip thành `aiQuery.data === true` khi muốn show
   const aiEnabled = false;
+  void isAIEnabled;
+  void useQuery;
 
   const message = passed
     ? "Đạt rồi! Giỏi quá!"
     : attempt.is_retry_wrong
       ? "Chưa đạt, luyện thêm các câu sai nhé!"
       : canRetryWrong
-        ? "Chưa đạt yêu cầu, làm lại các câu sai nhé!"
-        : requiredFails > 0
-          ? `Chưa đạt — làm lại cả bài (làm lại câu sai mở sau ${requiredFails} lần chưa đạt)`
-          : "Chưa đạt yêu cầu, hãy làm lại cả bài nhé!";
+        ? `Chưa đạt (cần ≥ ${passScore10Text} điểm), làm lại các câu sai nhé!`
+        : `Chưa đạt (dưới ${passScore10Text} điểm) — hãy làm lại nhé!`;
 
   useEffect(() => {
     if (celebratedRef.current) return;
@@ -357,42 +368,50 @@ export function ResultView({
             )}
           >
             <Target className="size-4" />
-            {passed ? "ĐẠT" : "CHƯA ĐẠT"} · cần ≥ {passPercent}%
+            {passed ? "ĐẠT" : "CHƯA ĐẠT"}
+            {showScore ? ` · cần ≥ ${passScore10Text}/10 điểm` : ""}
           </Badge>
 
-          <motion.div
-            initial={{ scale: 0.6, opacity: 0 }}
-            animate={{ scale: 1, opacity: 1 }}
-            transition={{ type: "spring", stiffness: 180, damping: 14 }}
-            className="relative mx-auto flex size-40 items-center justify-center rounded-full"
-            style={{
-              background: `conic-gradient(${ringColor} ${percent * 3.6}deg, #e0f2fe ${percent * 3.6}deg)`,
-            }}
-          >
-            {passed ? (
-              <motion.div
-                className="pointer-events-none absolute inset-0 rounded-full"
-                initial={{ boxShadow: "0 0 0 0 rgba(34,197,94,0.45)" }}
-                animate={{
-                  boxShadow: [
-                    "0 0 0 0 rgba(34,197,94,0.45)",
-                    "0 0 0 18px rgba(34,197,94,0)",
-                    "0 0 0 0 rgba(34,197,94,0)",
-                  ],
-                }}
-                transition={{ duration: 1.6, repeat: 2 }}
-              />
-            ) : null}
-            <div className="flex size-32 flex-col items-center justify-center rounded-full bg-white shadow-inner">
-              <Trophy className="size-6" style={{ color: ringColor }} />
-              <span className="font-display text-3xl font-bold text-slate-800">
-                {percent}%
-              </span>
-              <span className="text-xs text-slate-500">
-                {attempt.score}/{attempt.max_score} điểm
-              </span>
+          {showScore ? (
+            <motion.div
+              initial={{ scale: 0.6, opacity: 0 }}
+              animate={{ scale: 1, opacity: 1 }}
+              transition={{ type: "spring", stiffness: 180, damping: 14 }}
+              className="relative mx-auto flex size-40 items-center justify-center rounded-full"
+              style={{
+                background: `conic-gradient(${ringColor} ${percent * 3.6}deg, #e0f2fe ${percent * 3.6}deg)`,
+              }}
+            >
+              {passed ? (
+                <motion.div
+                  className="pointer-events-none absolute inset-0 rounded-full"
+                  initial={{ boxShadow: "0 0 0 0 rgba(34,197,94,0.45)" }}
+                  animate={{
+                    boxShadow: [
+                      "0 0 0 0 rgba(34,197,94,0.45)",
+                      "0 0 0 18px rgba(34,197,94,0)",
+                      "0 0 0 0 rgba(34,197,94,0)",
+                    ],
+                  }}
+                  transition={{ duration: 1.6, repeat: 2 }}
+                />
+              ) : null}
+              <div className="flex size-32 flex-col items-center justify-center rounded-full bg-white shadow-inner">
+                <Trophy className="size-6" style={{ color: ringColor }} />
+                <span className="font-display text-3xl font-bold text-slate-800">
+                  {score10Text}
+                  <span className="text-base font-semibold text-slate-400">/10</span>
+                </span>
+                <span className="text-xs text-slate-500">
+                  {attempt.correct_count}/{attempt.total_questions} câu đúng
+                </span>
+              </div>
+            </motion.div>
+          ) : (
+            <div className="mx-auto max-w-xs rounded-2xl bg-slate-50 px-4 py-3 text-sm text-slate-600">
+              Giáo viên đang ẩn điểm số cho bài này.
             </div>
-          </motion.div>
+          )}
 
           {passed ? (
             <p className="inline-flex items-center gap-1.5 text-sm font-medium text-emerald-700">
@@ -401,31 +420,46 @@ export function ResultView({
                 ? "Chúc mừng đạt rồi!"
                 : "Bật loa trên thanh trên để nghe nhạc chúc mừng lần sau"}
             </p>
+          ) : shuffleOnRetry ? (
+            <p className="inline-flex items-center gap-1.5 rounded-full bg-indigo-50 px-3.5 py-1.5 text-xs font-semibold text-indigo-700">
+              <Shuffle className="size-3.5" />
+              Mỗi lần làm lại, câu hỏi và đáp án sẽ được đảo mới
+            </p>
           ) : null}
 
-          <div className="grid grid-cols-3 gap-3">
-            <div className="rounded-2xl bg-emerald-50 p-3">
-              <CheckCircle2 className="mx-auto size-5 text-emerald-500" />
-              <p className="mt-1 font-display text-lg font-bold text-emerald-700">
-                {attempt.correct_count}
-              </p>
-              <p className="text-xs text-emerald-600">Câu đúng</p>
+          {showScore ? (
+            <div className="grid grid-cols-3 gap-3">
+              <div className="rounded-2xl bg-emerald-50 p-3">
+                <CheckCircle2 className="mx-auto size-5 text-emerald-500" />
+                <p className="mt-1 font-display text-lg font-bold text-emerald-700">
+                  {attempt.correct_count}
+                </p>
+                <p className="text-xs text-emerald-600">Câu đúng</p>
+              </div>
+              <div className="rounded-2xl bg-rose-50 p-3">
+                <XCircle className="mx-auto size-5 text-rose-500" />
+                <p className="mt-1 font-display text-lg font-bold text-rose-700">{wrong}</p>
+                <p className="text-xs text-rose-600">Câu sai</p>
+              </div>
+              <div className="rounded-2xl bg-indigo-50 p-3 border border-indigo-100/60">
+                <Clock className="mx-auto size-5 text-indigo-500" />
+                <p className="mt-1 font-display text-lg font-bold text-indigo-700">
+                  {formatDuration(attempt.duration_seconds)}
+                </p>
+                <p className="text-xs text-indigo-600">Thời gian</p>
+              </div>
             </div>
-            <div className="rounded-2xl bg-rose-50 p-3">
-              <XCircle className="mx-auto size-5 text-rose-500" />
-              <p className="mt-1 font-display text-lg font-bold text-rose-700">{wrong}</p>
-              <p className="text-xs text-rose-600">Câu sai</p>
-            </div>
-            <div className="rounded-2xl bg-indigo-50 p-3 border border-indigo-100/60">
+          ) : (
+            <div className="mx-auto max-w-xs rounded-2xl border border-indigo-100/60 bg-indigo-50 p-3">
               <Clock className="mx-auto size-5 text-indigo-500" />
               <p className="mt-1 font-display text-lg font-bold text-indigo-700">
                 {formatDuration(attempt.duration_seconds)}
               </p>
-              <p className="text-xs text-indigo-600">Thời gian</p>
+              <p className="text-xs text-indigo-600">Thời gian làm bài</p>
             </div>
-          </div>
+          )}
 
-          <div className="flex flex-col gap-3 sm:flex-row sm:justify-center">
+          <div className="flex flex-col flex-wrap gap-3 sm:flex-row sm:justify-center">
             <PendingLink
               href="/"
               className={cn(
@@ -435,6 +469,14 @@ export function ResultView({
             >
               <Home className="size-4" /> Về trang chủ
             </PendingLink>
+            {passed && nextQuiz ? (
+              <PendingLink
+                href={`/quizzes/${nextQuiz.id}/play`}
+                className="kid-btn inline-flex items-center justify-center gap-2 bg-gradient-to-r from-emerald-500 to-teal-600 text-white shadow-md shadow-emerald-300/40 transition-transform hover:-translate-y-0.5 hover:from-emerald-600 hover:to-teal-700 hover:shadow-lg active:translate-y-0"
+              >
+                Đề tiếp theo: {nextQuiz.title} <ArrowRight className="size-4" />
+              </PendingLink>
+            ) : null}
             {wrongAnswers.length > 0 && canRetryWrong ? (
               <PendingLink
                 href={`/quizzes/${attempt.quiz_id}/play?retryFrom=${attempt.id}`}
@@ -450,6 +492,13 @@ export function ResultView({
               <RotateCcw className="size-4" /> Làm lại cả bài
             </PendingLink>
           </div>
+          {!passed && nextQuiz ? (
+            <p className="inline-flex items-center justify-center gap-1.5 rounded-2xl border border-slate-200 bg-slate-50 px-4 py-2 text-xs font-medium text-slate-600">
+              <Lock className="size-3.5 shrink-0 text-slate-400" />
+              Đạt đề này để mở khóa đề tiếp theo:{" "}
+              <strong>{nextQuiz.title}</strong>
+            </p>
+          ) : null}
           {!passed &&
           wrongAnswers.length > 0 &&
           !canRetryWrong &&

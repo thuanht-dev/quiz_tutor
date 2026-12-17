@@ -1,4 +1,4 @@
-﻿"use client";
+"use client";
 
 import Link from "next/link";
 import { useQuery } from "@tanstack/react-query";
@@ -7,7 +7,14 @@ import { PageHeader, ErrorState } from "@/components/shared/states";
 import { TableSkeleton } from "@/components/shared/skeletons";
 import { Badge } from "@/components/ui/badge";
 import { getAttempt } from "@/lib/repositories";
-import { formatDuration, relativeTime, scorePercent } from "@/lib/utils/format";
+import {
+  formatDuration,
+  formatScore10,
+  formatScore10Value,
+  percentToScore10,
+  relativeTime,
+  scorePercent,
+} from "@/lib/utils/format";
 import { cn } from "@/lib/utils";
 
 const STATUS_LABELS: Record<string, string> = {
@@ -58,9 +65,9 @@ export function AttemptDetail({ attemptId }: { attemptId: string }) {
               <p className="text-2xl font-bold text-teal-600">
                 {attempt.status === "in_progress"
                   ? "—"
-                  : `${attempt.score}/${attempt.max_score}`}
+                  : formatScore10(attempt.score, attempt.max_score)}
               </p>
-              <p className="text-sm text-slate-500">Điểm số</p>
+              <p className="text-sm text-slate-500">Điểm (thang 10)</p>
             </div>
             <div className="kid-card p-4 text-center">
               <p className="text-2xl font-bold text-emerald-600">
@@ -106,7 +113,7 @@ export function AttemptDetail({ attemptId }: { attemptId: string }) {
               <p className="text-sm text-slate-500">
                 {attempt.status === "in_progress"
                   ? "Đang làm"
-                  : `Yêu cầu ≥ ${attempt.quiz?.pass_percent ?? 85}%`}
+                  : `Yêu cầu ≥ ${formatScore10Value(percentToScore10(attempt.quiz?.pass_percent ?? 70))}/10`}
               </p>
             </div>
           </div>

@@ -6,6 +6,7 @@ import { ResultView } from "@/features/student/results/result-view";
 import { ErrorState } from "@/components/shared/states";
 import {
   getAttempt,
+  getNextLinkedQuiz,
   getRetryWrongEligibility,
 } from "@/lib/repositories";
 import { useGuestSession } from "@/stores/guest-session";
@@ -23,6 +24,12 @@ export function AttemptResultClient({ attemptId }: { attemptId: string }) {
     queryKey: ["retry-wrong-eligibility", data?.quiz_id, guestId],
     queryFn: () => getRetryWrongEligibility(data!.quiz_id, guestId!),
     enabled: !!guestId && !!data?.quiz_id,
+  });
+
+  const nextQuizQuery = useQuery({
+    queryKey: ["next-linked-quiz", data?.quiz_id],
+    queryFn: () => getNextLinkedQuiz(data!.quiz_id),
+    enabled: !!data?.quiz_id,
   });
 
   if (!guestId || isLoading) {
@@ -52,6 +59,7 @@ export function AttemptResultClient({ attemptId }: { attemptId: string }) {
     <ResultView
       attempt={data}
       retryEligibility={eligibilityQuery.data ?? null}
+      nextQuiz={nextQuizQuery.data ?? null}
     />
   );
 }

@@ -125,15 +125,24 @@ function fmtTime(iso: string | null) {
   });
 }
 
+function escapeHtml(value: string) {
+  return value
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&#39;");
+}
+
 function wrapHtml(title: string, rows: [string, string][]) {
   const trs = rows
     .map(
       ([k, v]) =>
-        `<tr><td style="padding:6px 12px 6px 0;color:#64748b;white-space:nowrap">${k}</td><td style="padding:6px 0;font-weight:600;color:#0f172a">${v}</td></tr>`
+        `<tr><td style="padding:6px 12px 6px 0;color:#64748b;white-space:nowrap">${escapeHtml(k)}</td><td style="padding:6px 0;font-weight:600;color:#0f172a">${escapeHtml(v)}</td></tr>`
     )
     .join("");
   return `<div style="font-family:Arial,sans-serif;max-width:520px">
-    <h2 style="color:#0f766e;margin:0 0 12px">${title}</h2>
+    <h2 style="color:#0f766e;margin:0 0 12px">${escapeHtml(title)}</h2>
     <table style="border-collapse:collapse;font-size:14px">${trs}</table>
   </div>`;
 }
@@ -193,17 +202,24 @@ export async function notifyAttemptSubmitted(attempt: Attempt) {
       attempt.max_score > 0
         ? Math.round((attempt.score * 100) / attempt.max_score)
         : 0;
+    const score10 =
+      attempt.max_score > 0
+        ? Math.round((attempt.score * 100) / attempt.max_score) / 10
+        : 0;
+    const score10Text = Number.isInteger(score10)
+      ? `${score10}/10`
+      : `${score10.toFixed(1)}/10`;
     const passed = attempt.passed
       ? "✅ Đạt"
       : attempt.passed === false
         ? "❌ Chưa đạt"
         : "—";
-    const subject = `📊 ${name} nộp "${quizTitle}" — ${attempt.correct_count}/${attempt.total_questions} câu đúng (${percent}%)`;
+    const subject = `📊 ${name} nộp "${quizTitle}" — ${score10Text} (${attempt.correct_count}/${attempt.total_questions} câu đúng)`;
     const html = wrapHtml("Học sinh đã nộp bài", [
       ["Học sinh", name],
       ["Quiz", quizTitle],
       ["Loại", attempt.is_retry_wrong ? "Làm lại câu sai" : "Làm bài mới"],
-      ["Điểm", `${attempt.score}/${attempt.max_score} (${percent}%)`],
+      ["Điểm", `${score10Text} (${attempt.score}/${attempt.max_score} · ${percent}%)`],
       [
         "Số câu đúng",
         `${attempt.correct_count}/${attempt.total_questions}`,

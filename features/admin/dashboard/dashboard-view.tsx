@@ -24,7 +24,7 @@ import {
   TableRow,
 } from "@/components/ui/table";
 import { deleteAttempt, getDashboardStats } from "@/lib/repositories";
-import { formatDuration, relativeTime, scorePercent } from "@/lib/utils/format";
+import { formatDuration, formatScore10, relativeTime } from "@/lib/utils/format";
 import { cn } from "@/lib/utils";
 
 function attemptName(attempt: {
@@ -228,7 +228,7 @@ export function DashboardView() {
                       <TableCell className="font-bold text-slate-700">
                         {live
                           ? "—"
-                          : `${attempt.score}/${attempt.max_score} (${scorePercent(attempt.score, attempt.max_score)}%)`}
+                          : `${formatScore10(attempt.score, attempt.max_score)} (${attempt.correct_count}/${attempt.total_questions} câu)`}
                       </TableCell>
                       <TableCell>
                         {live

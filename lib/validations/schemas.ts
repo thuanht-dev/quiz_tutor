@@ -16,18 +16,33 @@ export const subjectSchema = z.object({
   sort_order: z.number().int(),
 });
 
-export const quizSchema = z.object({
-  title: z.string().min(1, "Nhập tên quiz"),
-  subject_id: z.string().min(1, "Chọn môn học"),
-  description: z.string().optional().nullable(),
-  time_limit_seconds: z.number().int().positive().optional().nullable(),
-  pass_percent: z.number().int().min(1).max(100),
-  retry_wrong_after_fails: z.number().int().min(0).max(100),
-  auto_advance_on_answer: z.boolean(),
-  show_explanation_on_answer: z.boolean(),
-  shuffle_on_retry: z.boolean(),
-  status: z.enum(["draft", "published", "archived"]),
-});
+export const quizSchema = z
+  .object({
+    title: z.string().min(1, "Nhập tên quiz"),
+    subject_id: z.string().min(1, "Chọn môn học"),
+    description: z.string().optional().nullable(),
+    time_limit_seconds: z.number().int().positive().optional().nullable(),
+    min_duration_seconds: z.number().int().positive().optional().nullable(),
+    pass_percent: z.number().int().min(1).max(100),
+    show_score: z.boolean(),
+    retry_wrong_after_fails: z.number().int().min(0).max(100),
+    auto_advance_on_answer: z.boolean(),
+    show_explanation_on_answer: z.boolean(),
+    shuffle_on_retry: z.boolean(),
+    prerequisite_quiz_id: z.string().optional().nullable(),
+    sort_order: z.number().int().min(0),
+    status: z.enum(["draft", "published", "archived"]),
+  })
+  .refine(
+    (data) =>
+      !data.min_duration_seconds ||
+      !data.time_limit_seconds ||
+      data.min_duration_seconds <= data.time_limit_seconds,
+    {
+      message: "Thời gian tối thiểu không được lớn hơn thời gian làm bài",
+      path: ["min_duration_seconds"],
+    }
+  );
 
 export const questionSchema = z.object({
   subject_id: z.string().min(1, "Chọn môn học"),

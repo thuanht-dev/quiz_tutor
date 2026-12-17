@@ -44,7 +44,15 @@ export function uid() {
 export function enrichQuiz(quiz: Quiz): Quiz {
   const subject = db.subjects.find((s) => s.id === quiz.subject_id);
   const question_count = db.quizQuestions.filter((qq) => qq.quiz_id === quiz.id).length;
-  return { ...quiz, subject, question_count };
+  const prereq = quiz.prerequisite_quiz_id
+    ? db.quizzes.find((q) => q.id === quiz.prerequisite_quiz_id)
+    : null;
+  return {
+    ...quiz,
+    subject,
+    question_count,
+    prerequisite_quiz: prereq ? { id: prereq.id, title: prereq.title } : null,
+  };
 }
 
 export function enrichQuestion(question: Question): Question {
